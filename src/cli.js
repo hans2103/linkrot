@@ -10,6 +10,7 @@ import { classify } from './classify.js';
 import { renderTerminal, renderMarkdown, renderJson, summaryLine } from './report.js';
 import { notifyMail } from './notify/mail.js';
 import { notifyGithub } from './notify/github.js';
+import { notifyForgejo } from './notify/forgejo.js';
 import { LinkrotError } from './errors.js';
 import { VERSION, BUILD_DATE } from './version.js';
 
@@ -25,7 +26,7 @@ Options:
   --concurrency <n>       Parallel page fetches (default 8)
   --exclude <regex>       Skip URLs matching the regex (repeatable)
   --format <format>       terminal (default), json or markdown
-  --report <channel>      Send the result via github or mail instead of stdout
+  --report <channel>      Send the result via github, forgejo or mail instead of stdout
   --fail-on-broken        Exit 1 on broken links even with a report channel
   --config <path>         Config file (default ./.linkrot.toml)
   -q, --quiet             No progress output and no report note
@@ -61,13 +62,13 @@ async function mailNote(summary, report, opts) {
   return 'no mail sent (nothing changed)';
 }
 
-async function githubNote(summary, report, opts) {
-  const { status, url } = await notifyGithub(summary, report, opts);
+const issueNote = (notify) => async (summary, report, opts) => {
+  const { status, url } = await notify(summary, report, opts);
   if (status === 'created') return `issue opened: ${url}`;
   if (status === 'updated') return `issue updated: ${url}`;
   if (status === 'closed') return `issue closed: ${url}`;
   return 'issue unchanged';
-}
+};
 
 function toInt(name, value) {
   if (value === undefined) return undefined;
@@ -105,7 +106,8 @@ export async function main(argv, env = process.env, deps = {}) {
   const stderr = deps.stderr ?? process.stderr;
   const notifiers = {
     mail: deps.notifyMail ?? mailNote,
-    github: deps.notifyGithub ?? githubNote,
+    github: deps.notifyGithub ?? issueNote(notifyGithub),
+    forgejo: deps.notifyForgejo ?? issueNote(notifyForgejo),
   };
 
   try {

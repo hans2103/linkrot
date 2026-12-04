@@ -1,5 +1,5 @@
 name: linkrot dead link check
-description: Find dead links on a website and report them as a GitHub issue.
+description: Find dead links on a website and report them as a GitHub or Forgejo issue.
 author: hans2103
 branding:
   icon: link
@@ -10,9 +10,13 @@ inputs:
     description: Site to check, e.g. https://example.com
     required: true
   report:
-    description: Report channel, github or mail. Use an empty string to print to the log instead.
+    description: Report channel, github, forgejo or mail. Use an empty string to print to the log instead.
     required: false
     default: github
+  token:
+    description: Token for the issue report. Defaults to the workflow token; on Forgejo pass an access token with write:issue.
+    required: false
+    default: ${{ github.token }}
   args:
     description: Extra command-line arguments for linkrot, e.g. "--crawl --exclude ^https://example\.org/".
     required: false
@@ -30,7 +34,8 @@ runs:
     - name: Check links
       shell: sh
       env:
-        GITHUB_TOKEN: ${{ github.token }}
+        GITHUB_TOKEN: ${{ inputs.token }}
+        FORGEJO_TOKEN: ${{ inputs.token }}
         INPUT_URL: ${{ inputs.url }}
         INPUT_REPORT: ${{ inputs.report }}
         INPUT_ARGS: ${{ inputs.args }}

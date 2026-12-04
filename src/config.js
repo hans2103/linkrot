@@ -8,7 +8,7 @@ import { LinkrotError } from './errors.js';
 import { BUILTIN_EXCLUDES } from './defaults.js';
 
 const FORMATS = ['terminal', 'json', 'markdown'];
-const CHANNELS = ['github', 'mail'];
+const CHANNELS = ['github', 'forgejo', 'mail'];
 
 async function ghAuthToken() {
   try {
@@ -52,7 +52,7 @@ const isAddress = (v) => typeof v === 'string' && v.trim() !== '';
 async function buildReport(channel, toml, env, host, ghToken) {
   if (channel === undefined) return null;
   if (!CHANNELS.includes(channel)) {
-    throw new LinkrotError(`Unknown report channel "${channel}" (expected ${CHANNELS.join(' or ')})`);
+    throw new LinkrotError(`Unknown report channel "${channel}" (expected github, forgejo or mail)`);
   }
   if (channel === 'mail') {
     const mail = toml.report?.mail ?? {};
@@ -61,6 +61,18 @@ async function buildReport(channel, toml, env, host, ghToken) {
     check(to, (list) => list.every(isAddress), '[report.mail] to', 'a non-empty address or a list of them');
     check(mail.always, isBoolean, '[report.mail] always', 'true or false');
     return { channel, to, from: mail.from ?? `linkrot@${host.replace(/^www\./, '')}`, always: mail.always ?? false };
+  }
+  if (channel === 'forgejo') {
+    const fj = toml.report?.forgejo ?? {};
+    check(fj.url, (v) => typeof v === 'string' && /^https?:\/\/[^/]/.test(v), '[report.forgejo] url', 'an http(s) URL');
+    // Forgejo Actions sets the GITHUB_* variables for compatibility.
+    const url = fj.url ?? env.GITHUB_SERVER_URL;
+    if (!url) throw new LinkrotError('Forgejo report needs a url: set [report.forgejo] url or GITHUB_SERVER_URL');
+    const repo = fj.repo ?? env.GITHUB_REPOSITORY;
+    if (!repo) throw new LinkrotError('Forgejo report needs a repo: set [report.forgejo] repo or GITHUB_REPOSITORY');
+    const token = env.FORGEJO_TOKEN;
+    if (!token) throw new LinkrotError('Forgejo report needs a token: set FORGEJO_TOKEN (scope write:issue)');
+    return { channel, url, repo, token, label: fj.label ?? 'linkrot' };
   }
   const gh = toml.report?.github ?? {};
   const repo = gh.repo ?? env.GITHUB_REPOSITORY;
