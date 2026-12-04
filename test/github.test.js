@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { notifyGithub } from '../src/notify/github.js';
 import { renderMarkdown } from '../src/report.js';
 import { LinkrotError } from '../src/errors.js';
+import { USER_AGENT } from '../src/version.js';
 
 const finding = (url) => ({ url, code: 404, text: 'Not Found', pages: ['https://example.com/'] });
 const summary = (urls, over = {}) => ({
@@ -199,5 +200,21 @@ test('non-2xx response: LinkrotError with status and message', async () => {
   await assert.rejects(
     notifyGithub(summary([]), report(), { fetch }),
     (err) => err instanceof LinkrotError && /401/.test(err.message) && /Bad credentials/.test(err.message),
+  );
+});
+
+test('sends the browser-style linkrot user agent, not a bare "linkrot"', async () => {
+  const { fetch, calls } = fakeFetch({ 'GET /repos/owner/name/issues': json(200, []) });
+  await notifyGithub(summary([]), report(), { fetch });
+  assert.equal(calls[0].headers['User-Agent'], USER_AGENT);
+});
+
+test('non-JSON error (proxy page): the error says it is not a GitHub response', async () => {
+  const { fetch } = fakeFetch({
+    'GET /repos/owner/name/issues': new Response('<html>blocked</html>', { status: 403, statusText: 'Forbidden', headers: { 'content-type': 'text/html' } }),
+  });
+  await assert.rejects(
+    notifyGithub(summary([]), report(), { fetch }),
+    (err) => err instanceof LinkrotError && /403 Forbidden \(not a GitHub response; a proxy or Cloudflare rule/.test(err.message),
   );
 });

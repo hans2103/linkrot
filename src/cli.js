@@ -12,7 +12,7 @@ import { notifyMail } from './notify/mail.js';
 import { notifyGithub } from './notify/github.js';
 import { notifyForgejo } from './notify/forgejo.js';
 import { LinkrotError } from './errors.js';
-import { VERSION, BUILD_DATE } from './version.js';
+import { VERSION, BUILD_DATE, USER_AGENT } from './version.js';
 
 const HELP = `Usage: linkrot <url> [options]
 
@@ -162,7 +162,7 @@ export async function main(argv, env = process.env, deps = {}) {
         }
       : () => {};
     const say = (text) => progress && stderr.write(`\r${text}\x1b[K`);
-    const userAgent = `Mozilla/5.0 (compatible; linkrot/${VERSION}; +https://github.com/hans2103/linkrot)`;
+    const userAgent = USER_AGENT;
 
     const lychee = await findLychee();
     const headers = config.auth
