@@ -7,7 +7,7 @@ Find dead links on a website from the command line, after a launch and on a sche
 
 linkrot collects every page of a site (from the sitemap, or by crawling), checks every link,
 image, script and stylesheet, and lists each broken link **once**, with the pages it appears on.
-Periodic runs report through a GitHub issue or by mail, and stay quiet when nothing is broken.
+Periodic runs report through a GitHub or Forgejo issue or by mail, and stay quiet when nothing is broken.
 
 ```
 $ linkrot https://example.com
@@ -96,10 +96,39 @@ runners and picks up `.linkrot.toml` from the repository root.
 | Input | Default | |
 |---|---|---|
 | `url` | required | Site to check |
-| `report` | `github` | `github` or `mail`; empty prints the report to the log |
+| `report` | `github` | `github`, `forgejo` or `mail`; empty prints the report to the log |
+| `token` | workflow token | Token for the issue report |
 | `args` | | Extra arguments, e.g. `--crawl --max-pages 2000` |
 
 `@v0` follows the latest 0.x release.
+
+### Forgejo Actions: one issue per site
+
+Works the same on Forgejo, Gitea and Codeberg. In the site's repository,
+`.forgejo/workflows/links.yml`:
+
+```yaml
+name: Links
+on:
+  schedule:
+    - cron: '0 6 * * 1' # Mondays at 06:00 UTC
+  workflow_dispatch:
+
+jobs:
+  linkrot:
+    runs-on: docker # a label of your runner; the image needs curl and tar
+    steps:
+      - uses: https://code.forgejo.org/actions/checkout@v4 # so .linkrot.toml is available
+      - uses: https://github.com/hans2103/linkrot@v0
+        with:
+          url: https://example.com
+          report: forgejo
+          token: ${{ secrets.LINKROT_TOKEN }}
+```
+
+Create an access token with scope **write:issue** (user settings → Applications) and store it as
+the repository secret `LINKROT_TOKEN`. The Forgejo URL and repository come from the runner
+(`GITHUB_SERVER_URL`, `GITHUB_REPOSITORY`); set `[report.forgejo]` to report elsewhere.
 
 ### Cron with mail
 
@@ -138,6 +167,9 @@ Without them linkrot uses `/usr/sbin/sendmail`.
 Same as above with `--report github` and `[report.github] repo = "owner/name"` in the config.
 Set `GITHUB_TOKEN` to a fine-grained token with **Issues: Read and write** on that repository.
 
+For Forgejo: `--report forgejo` with `[report.forgejo] url` and `repo` in the config, and
+`FORGEJO_TOKEN` set to a token with scope **write:issue**.
+
 ## Options
 
 ```
@@ -150,7 +182,7 @@ linkrot <url> [options]
   --concurrency <n>       Parallel page fetches (default 8)
   --exclude <regex>       Skip URLs matching the regex (repeatable)
   --format <format>       terminal (default), json or markdown
-  --report <channel>      Send the result via github or mail instead of stdout
+  --report <channel>      Send the result via github, forgejo or mail instead of stdout
   --fail-on-broken        Exit 1 on broken links even with a report channel
   --config <path>         Config file (default ./.linkrot.toml)
   -q, --quiet             No progress output and no report note
@@ -175,7 +207,7 @@ seeds = ["https://example.com/hidden-start/"]   # extra start pages
 fail_on_broken = false             # exit 1 on broken links even with a report channel
 
 [report]
-channel = "mail"                   # "github" or "mail"; leave out to print
+channel = "mail"                   # "github", "forgejo" or "mail"; leave out to print
 
 [report.mail]
 to = ["me@example.com"]            # string or list; required for mail
@@ -185,9 +217,15 @@ always = false                     # mail on every run, not only when the broken
 [report.github]
 repo = "owner/name"                # default: $GITHUB_REPOSITORY
 label = "linkrot"                  # default: linkrot
+
+[report.forgejo]
+url = "https://code.example.com"   # default: $GITHUB_SERVER_URL (set in Forgejo Actions)
+repo = "owner/name"                # default: $GITHUB_REPOSITORY
+label = "linkrot"                  # default: linkrot
 ```
 
 GitHub reports need `GITHUB_TOKEN` (set automatically in the Action), or a logged-in `gh`.
+Forgejo reports need `FORGEJO_TOKEN`, with scope `write:issue`.
 Credentials never go in this file: use `--auth` / `LINKROT_AUTH` and the SMTP variables.
 
 ## What linkrot skips
@@ -275,6 +313,8 @@ linkrot https://example.com -v 2>&1 >/dev/null | awk '$1=="link"{print $3}' | aw
 | A link works in the browser but is reported | The server blocks bots. Add it to `exclude`. |
 | No mail arrives | Mail is only sent when the broken set changes. Use `always = true` to test, check the SMTP variables, and look at the note on stderr (run without `--quiet`). |
 | No issue is opened | The workflow needs `permissions: issues: write`; outside Actions, `GITHUB_TOKEN` needs Issues: Read and write. |
+| `Forgejo … failed: 401` or `403` | `FORGEJO_TOKEN` (the Action's `token` input) is missing or lacks scope `write:issue`. |
+| `Forgejo … failed: 404` | Wrong `url` or `repo`: `url` is the Forgejo base URL, without `/api/v1`. |
 | Fewer pages than expected | The sitemap is incomplete: add `--crawl`. Or `max_pages` was reached: the summary says so. |
 
 ## Development

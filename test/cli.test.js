@@ -117,6 +117,24 @@ test('a report channel keeps stdout empty and exits 0; --fail-on-broken exits 1'
   }
 });
 
+test('--report forgejo hands the summary to the Forgejo notifier', { skip: !hasLychee }, async () => {
+  const server = await brokenSite();
+  try {
+    const sent = [];
+    const notifyForgejo = async (summary, report) => (sent.push({ summary, report }), 'issue opened: u');
+    const r = await run([server.url, '--report', 'forgejo'], { notifyForgejo }, {
+      FORGEJO_TOKEN: 't', GITHUB_SERVER_URL: 'https://code.example.org', GITHUB_REPOSITORY: 'o/r',
+    });
+    assert.equal(r.code, 0);
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].summary.broken.length, 2);
+    assert.deepEqual(sent[0].report, { channel: 'forgejo', url: 'https://code.example.org', repo: 'o/r', token: 't', label: 'linkrot' });
+    assert.match(r.err, /issue opened/);
+  } finally {
+    await server.close();
+  }
+});
+
 test('an unreachable start URL exits 2 with a message', { skip: !hasLychee }, async () => {
   const server = await startServer({});
   const url = server.url;

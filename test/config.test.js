@@ -195,3 +195,34 @@ test('stateDir falls back to the OS home directory when HOME is unset', async ()
   const c = await loadConfig({ cliArgs: { url: 'https://a.example/' }, cwd: await dirWith(), env: {} });
   assert.equal(c.stateDir, join(homedir(), '.cache', 'linkrot', 'a.example'));
 });
+
+test('forgejo report: url, repo and label from TOML, token from FORGEJO_TOKEN', async () => {
+  const cwd = await dirWith('url = "https://a.example/"\n[report]\nchannel = "forgejo"\n[report.forgejo]\nurl = "https://code.example.org"\nrepo = "o/r"\nlabel = "dead"\n');
+  const c = await loadConfig({ cliArgs: {}, cwd, env: env({ FORGEJO_TOKEN: 'tok', GITHUB_TOKEN: 'gh' }) });
+  assert.deepEqual(c.report, { channel: 'forgejo', url: 'https://code.example.org', repo: 'o/r', token: 'tok', label: 'dead' });
+});
+
+test('forgejo report: url and repo fall back to the Actions environment, TOML wins', async () => {
+  const base = { cliArgs: { url: 'https://a.example/', report: 'forgejo' } };
+  const actions = { FORGEJO_TOKEN: 't', GITHUB_SERVER_URL: 'https://codeberg.org', GITHUB_REPOSITORY: 'x/y' };
+  const c = await loadConfig({ ...base, cwd: await dirWith(), env: env(actions) });
+  assert.deepEqual(c.report, { channel: 'forgejo', url: 'https://codeberg.org', repo: 'x/y', token: 't', label: 'linkrot' });
+  const cwd = await dirWith('[report.forgejo]\nurl = "https://code.example.org"\nrepo = "o/r"\n');
+  const d = await loadConfig({ ...base, cwd, env: env(actions) });
+  assert.equal(d.report.url, 'https://code.example.org');
+  assert.equal(d.report.repo, 'o/r');
+});
+
+test('forgejo report: missing url, repo or token is an error; GITHUB_TOKEN does not count', async () => {
+  const base = { cliArgs: { url: 'https://a.example/', report: 'forgejo' }, cwd: await dirWith() };
+  const full = { FORGEJO_TOKEN: 't', GITHUB_SERVER_URL: 'https://codeberg.org', GITHUB_REPOSITORY: 'x/y' };
+  const without = (key) => Object.fromEntries(Object.entries(full).filter(([k]) => k !== key));
+  await assert.rejects(loadConfig({ ...base, env: env(without('GITHUB_SERVER_URL')) }), /url/);
+  await assert.rejects(loadConfig({ ...base, env: env(without('GITHUB_REPOSITORY')) }), /repo/);
+  await assert.rejects(loadConfig({ ...base, env: env({ ...without('FORGEJO_TOKEN'), GITHUB_TOKEN: 'gh' }) }), /FORGEJO_TOKEN/);
+});
+
+test('[report.forgejo] url must be an http(s) URL', async () => {
+  const cwd = await dirWith('url = "https://a.example/"\n[report]\nchannel = "forgejo"\n[report.forgejo]\nurl = "code.example.org"\nrepo = "o/r"\n');
+  await assert.rejects(loadConfig({ cliArgs: {}, cwd, env: env({ FORGEJO_TOKEN: 't' }) }), /\[report\.forgejo\] url/);
+});
