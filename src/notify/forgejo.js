@@ -1,5 +1,7 @@
 import { LinkrotError } from '../errors.js';
 import { syncIssue } from './issues.js';
+import { failureMessage } from './http.js';
+import { USER_AGENT } from '../version.js';
 
 // Forgejo (and Gitea) cap list responses at 50 items by default; ask for that and page on.
 const PAGE = 50;
@@ -16,17 +18,14 @@ export async function notifyForgejo(summary, report, { fetch: doFetch = globalTh
   const headers = {
     Authorization: `token ${report.token}`,
     Accept: 'application/json',
-    'User-Agent': 'linkrot',
+    'User-Agent': USER_AGENT,
     'Content-Type': 'application/json',
   };
 
   async function ok(method, path, payload) {
     const res = await doFetch(`${base}${path}`, { method, headers, body: payload === undefined ? undefined : JSON.stringify(payload) });
     if (res.ok) return res.json().catch(() => ({}));
-    let message = res.statusText;
-    try {
-      message = (await res.json()).message || message;
-    } catch {}
+    const message = await failureMessage(res, 'Forgejo');
     throw new LinkrotError(`Forgejo ${method} ${path} failed: ${res.status} ${message}`);
   }
 

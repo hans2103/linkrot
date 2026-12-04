@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { notifyForgejo } from '../src/notify/forgejo.js';
 import { renderMarkdown } from '../src/report.js';
 import { LinkrotError } from '../src/errors.js';
+import { USER_AGENT } from '../src/version.js';
 
 const finding = (url) => ({ url, code: 404, text: 'Not Found', pages: ['https://example.com/'] });
 const summary = (urls) => ({
@@ -138,5 +139,22 @@ test('non-2xx response: LinkrotError with status and message', async () => {
   await assert.rejects(
     notifyForgejo(summary([]), report(), { fetch }),
     (err) => err instanceof LinkrotError && /Forgejo GET/.test(err.message) && /401/.test(err.message) && /token is required/.test(err.message),
+  );
+});
+
+test('sends the browser-style linkrot user agent, not a bare "linkrot"', async () => {
+  const { fetch, calls } = fakeFetch({ [`GET ${R}/issues`]: json(200, []) });
+  await notifyForgejo(summary([]), report(), { fetch });
+  assert.equal(calls[0].headers['User-Agent'], USER_AGENT);
+  assert.match(USER_AGENT, /^Mozilla\/5\.0 \(compatible; linkrot\/[^;]+; \+https:\/\/github\.com\/hans2103\/linkrot\)$/);
+});
+
+test('non-JSON error (proxy page): the error says it is not a Forgejo response', async () => {
+  const { fetch } = fakeFetch({
+    [`GET ${R}/issues`]: new Response('', { status: 403, statusText: 'Forbidden', headers: { server: 'cloudflare' } }),
+  });
+  await assert.rejects(
+    notifyForgejo(summary([]), report(), { fetch }),
+    (err) => err instanceof LinkrotError && /403 Forbidden \(not a Forgejo response; a proxy or Cloudflare rule/.test(err.message),
   );
 });

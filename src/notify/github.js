@@ -1,5 +1,7 @@
 import { LinkrotError } from '../errors.js';
 import { syncIssue } from './issues.js';
+import { failureMessage } from './http.js';
+import { USER_AGENT } from '../version.js';
 
 /**
  * Keeps one GitHub issue per site up to date: open issue with the report label whose body
@@ -13,17 +15,14 @@ export async function notifyGithub(summary, report, { fetch: doFetch = globalThi
     Authorization: `Bearer ${report.token}`,
     Accept: 'application/vnd.github+json',
     'X-GitHub-Api-Version': '2022-11-28',
-    'User-Agent': 'linkrot',
+    'User-Agent': USER_AGENT,
     'Content-Type': 'application/json',
   };
 
   async function call(method, path, payload) {
     const res = await doFetch(`${base}${path}`, { method, headers, body: payload === undefined ? undefined : JSON.stringify(payload) });
     if (res.ok) return { status: res.status, data: await res.json().catch(() => ({})) };
-    let message = res.statusText;
-    try {
-      message = (await res.json()).message || message;
-    } catch {}
+    const message = await failureMessage(res, 'GitHub');
     return { status: res.status, error: new LinkrotError(`GitHub ${method} ${path} failed: ${res.status} ${message}`) };
   }
   async function ok(method, path, payload) {
