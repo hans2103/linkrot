@@ -245,8 +245,9 @@ Built in, so you don't get false alarms:
   a test site that points to production raises no alarms.
 - **Doubt, not broken:** 403 or 999 from another site (nearly always bot protection; a 403 on your
   own site stays broken), the same from `linkedin.com`, `facebook.com`, `instagram.com`, `x.com`
-  and `twitter.com`, any 429, a redirect that could not be followed (3xx as final answer), and any
-  timeout. Doubt is listed separately and never changes the exit code.
+  and `twitter.com`, a 429 that stays after the slow second check, a redirect that could not be
+  followed (3xx as final answer), and any timeout. Doubt is listed separately and never changes
+  the exit code.
 - **Links that redirect off-site** count as external: linkrot checks them, but does not read the
   other site's pages.
 
@@ -258,6 +259,9 @@ How it works:
 - **Checking:** lychee with a 10 s timeout, one retry and 16 requests at a time. Good results are
   cached for a day; failures are always checked again, so a fix shows up on the next run.
   User agent: `Mozilla/5.0 (compatible; linkrot/<version>; +https://github.com/hans2103/linkrot)`.
+- **Rate limits:** links answered with 429 are checked a second time, one request per 1.5 seconds
+  per host, so a site that slows down bots is not reported as doubt. Hosts that block bots anyway
+  (the list above) are skipped.
 
 ## Exit codes
 

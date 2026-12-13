@@ -1,10 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { createServer } from 'node:http';
 import { readFileSync, mkdtempSync, writeFileSync, chmodSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { findLychee, checkLinks, parseLycheeJson, buildLycheeArgs, linkListHtml } from '../src/lychee.js';
+import { findLychee, checkLinks, parseLycheeJson, buildLycheeArgs, linkListHtml, rateLimited } from '../src/lychee.js';
 import { LinkrotError } from '../src/errors.js';
 import { startServer } from './helpers/server.js';
 
@@ -144,4 +145,68 @@ test('linkListHtml writes one escaped anchor per URL', () => {
     linkListHtml(['https://a.example/x.', 'https://a.example/q?a=1&b="<>"']),
     '<a href="https://a.example/x."></a>\n<a href="https://a.example/q?a=1&amp;b=&quot;&lt;&gt;&quot;"></a>\n',
   );
+});
+
+// Answers 429 to every request that comes within `gap` ms of the previous one, like nginx' limit_req.
+async function startRateLimitedServer(gap) {
+  let last = 0;
+  let refused = 0;
+  const server = createServer((req, res) => {
+    const now = Date.now();
+    const tooSoon = now - last < gap;
+    if (tooSoon) refused++;
+    else last = now;
+    res.writeHead(tooSoon ? 429 : req.url === '/missing' ? 404 : 200);
+    res.end();
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  return {
+    url: `http://127.0.0.1:${server.address().port}`,
+    refused: () => refused,
+    close: () => {
+      server.closeAllConnections();
+      return new Promise((resolve) => server.close(resolve));
+    },
+  };
+}
+
+test('checkLinks checks links answered with 429 again, slowly', { skip: !hasLychee }, async () => {
+  const server = await startRateLimitedServer(250);
+  try {
+    const { path } = await findLychee();
+    const cacheDir = mkdtempSync(join(tmpdir(), 'linkrot-cache-'));
+    const good = Array.from({ length: 12 }, (_, i) => `${server.url}/page-${i}`);
+    const bad = `${server.url}/missing`;
+    const map = await checkLinks([...good, bad], {
+      lychee: path,
+      cacheDir,
+      userAgent: 'linkrot-test',
+      excludes: [],
+      slowInterval: '400ms',
+    });
+    assert.ok(server.refused() > 0, 'the first round should hit the limit');
+    assert.deepEqual(good.filter((url) => !map.get(url).ok), []);
+    assert.equal(map.get(bad).code, 404);
+  } finally {
+    await server.close();
+  }
+});
+
+test('rateLimited picks only 429s, and not from hosts that always block bots', () => {
+  const result = (code) => ({ ok: code === null, code, text: '', timeout: false });
+  const results = new Map([
+    ['https://shop.example/a', result(429)],
+    ['https://shop.example/b', result(404)],
+    ['https://shop.example/c', result(null)],
+    ['https://www.facebook.com/x', result(429)],
+    ['https://notfacebook.com/x', result(429)],
+  ]);
+  assert.deepEqual(rateLimited(results), ['https://shop.example/a', 'https://notfacebook.com/x']);
+});
+
+test('buildLycheeArgs limits each host only when an interval is given', () => {
+  const slow = buildLycheeArgs('/x', { userAgent: 'ua', excludes: [], hostInterval: '1500ms' });
+  assert.equal(slow[slow.indexOf('--host-concurrency') + 1], '1');
+  assert.equal(slow[slow.indexOf('--host-request-interval') + 1], '1500ms');
+  assert.equal(buildLycheeArgs('/x', { userAgent: 'ua', excludes: [] }).includes('--host-concurrency'), false);
 });

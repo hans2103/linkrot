@@ -2,10 +2,13 @@ import { execFile } from 'node:child_process';
 import { mkdirSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DOUBT_HOSTS } from './defaults.js';
 import { LinkrotError } from './errors.js';
 
 const MIN_VERSION = [0, 24, 0];
 const MAX_BUFFER = 64 * 1024 * 1024;
+// Many servers allow bots one request per second; stay clearly below that.
+const SLOW_INTERVAL = '1500ms';
 const INSTALL_HINT =
   'Install lychee 0.24.0 or newer: brew install lychee, cargo install lychee, or see https://lychee.cli.rs/installation/';
 
@@ -121,7 +124,8 @@ export function linkListHtml(urls) {
 const escapeRegex = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 // basicAuth: {origin, credentials: 'user:pass'}; lychee scopes it to URLs matching the regex.
-export function buildLycheeArgs(listFile, { userAgent, excludes, concurrency = 16, basicAuth }) {
+// hostInterval: one request at a time per host, with this pause in between. Other hosts run alongside.
+export function buildLycheeArgs(listFile, { userAgent, excludes, concurrency = 16, basicAuth, hostInterval }) {
   return [
     '--format', 'json',
     '--no-progress',
@@ -135,20 +139,41 @@ export function buildLycheeArgs(listFile, { userAgent, excludes, concurrency = 1
     // Only successes are cached: a failure is checked again on the next run.
     '--cache-exclude-status', '400..',
     '--user-agent', userAgent,
+    ...(hostInterval ? ['--host-concurrency', '1', '--host-request-interval', hostInterval] : []),
     ...excludes.flatMap((pattern) => ['--exclude', pattern]),
     ...(basicAuth ? ['--basic-auth', `^${escapeRegex(basicAuth.origin)}(/|$) ${basicAuth.credentials}`] : []),
     listFile,
   ];
 }
 
-export async function checkLinks(urls, { lychee, cacheDir, userAgent, excludes, concurrency = 16, basicAuth }) {
+// URLs worth a second, slow check: answered with 429 by a host that does not block bots anyway.
+export function rateLimited(results) {
+  return [...results]
+    .filter(([url, { code }]) => code === 429 && !isDoubtHost(url))
+    .map(([url]) => url);
+}
+
+function isDoubtHost(url) {
+  const { hostname } = new URL(url);
+  return DOUBT_HOSTS.some((host) => hostname === host || hostname.endsWith(`.${host}`));
+}
+
+export async function checkLinks(urls, { slowInterval = SLOW_INTERVAL, ...options }) {
+  const results = await runLychee(urls, options);
+  // Fast first, slow only where a host asks for it: a delay for every host would make large sites take forever.
+  const again = await runLychee(rateLimited(results), { ...options, hostInterval: slowInterval });
+  for (const [url, result] of again) results.set(url, result);
+  return results;
+}
+
+async function runLychee(urls, { lychee, cacheDir, ...options }) {
   if (urls.length === 0) return new Map();
   mkdirSync(cacheDir, { recursive: true });
   const workDir = mkdtempSync(join(tmpdir(), 'linkrot-'));
   const listFile = join(workDir, 'urls.html');
   writeFileSync(listFile, linkListHtml(urls));
 
-  const args = buildLycheeArgs(listFile, { userAgent, excludes, concurrency, basicAuth });
+  const args = buildLycheeArgs(listFile, options);
 
   try {
     let stdout;
